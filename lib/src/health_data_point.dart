@@ -146,7 +146,15 @@ class HealthDataPoint {
       workoutSummary = WorkoutSummary.fromHealthDataPoint(dataPoint);
     }
 
-    var recordingMethod = dataPoint["recording_method"] as int?;
+    final rawRecordingMethod = dataPoint["recording_method"];
+
+    print('===== HC RECORDING METHOD =====');
+    print('raw: $rawRecordingMethod');
+    print('type: ${rawRecordingMethod.runtimeType}');
+    print('dataPoint: $dataPoint');
+    print('================================');
+
+    final recordingMethod = rawRecordingMethod is num ? rawRecordingMethod.toInt() : null;
 
     return HealthDataPoint(
       uuid: uuid ?? "",
