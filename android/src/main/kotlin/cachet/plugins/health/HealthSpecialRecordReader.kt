@@ -1,3 +1,4 @@
+
 package cachet.plugins.health
 
 import androidx.health.connect.client.HealthConnectClient
@@ -5,8 +6,6 @@ import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
-import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 
@@ -18,7 +17,7 @@ class HealthSpecialRecordReader(
     private val dataConverter: HealthDataConverter,
     private val recordingFilter: HealthRecordingFilter,
 ) {
-    /** Workout maps enriched with distance, energy, and step totals. */
+    /** Workout maps enriched with distance totals. */
     suspend fun handleWorkoutData(
         records: List<Record>,
         recordingMethodsToFilter: List<Int> = emptyList(),
@@ -27,39 +26,50 @@ class HealthSpecialRecordReader(
         val filteredRecords = if (recordingMethodsToFilter.isEmpty()) {
             records
         } else {
-            recordingFilter.filterRecordsByRecordingMethods(recordingMethodsToFilter, records)
+            recordingFilter.filterRecordsByRecordingMethods(
+                recordingMethodsToFilter,
+                records
+            )
         }
+
         for (rec in filteredRecords) {
             val record = rec as ExerciseSessionRecord
-            val distance = healthConnectClient.readRecords(
-                ReadRecordsRequest(
-                    recordType = DistanceRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(record.startTime, record.endTime),
+
+            var distance = 0.0
+            var pageToken: String? = null
+
+            do {
+                val response = healthConnectClient.readRecords(
+                    ReadRecordsRequest(
+                        recordType = DistanceRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(
+                            record.startTime,
+                            record.endTime
+                        ),
+                        dataOriginFilter = setOf(record.metadata.dataOrigin),
+                        pageToken = pageToken,
+                    )
                 )
-            ).records.sumOf { it.distance.inMeters }
-            val energy = healthConnectClient.readRecords(
-                ReadRecordsRequest(
-                    recordType = TotalCaloriesBurnedRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(record.startTime, record.endTime),
-                )
-            ).records.sumOf { it.energy.inKilocalories }
-            val steps = healthConnectClient.readRecords(
-                ReadRecordsRequest(
-                    recordType = StepsRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(record.startTime, record.endTime),
-                )
-            ).records.sumOf { it.count.toDouble() }
+
+                distance += response.records.sumOf {
+                    it.distance.inMeters
+                }
+
+                pageToken = response.pageToken
+            } while (pageToken != null)
+
             healthConnectData.add(
                 mapOf(
                     "uuid" to record.metadata.id,
                     "workoutActivityType" to (
-                        HealthConstants.workoutTypeReverseMap[record.exerciseType] ?: "OTHER"
+                        HealthConstants.workoutTypeReverseMap[record.exerciseType]
+                            ?: "OTHER"
                     ),
                     "totalDistance" to distance.zeroAsNull(),
                     "totalDistanceUnit" to "METER",
-                    "totalEnergyBurned" to energy.zeroAsNull(),
+                    "totalEnergyBurned" to null,
                     "totalEnergyBurnedUnit" to "KILOCALORIE",
-                    "totalSteps" to steps.zeroAsNull(),
+                    "totalSteps" to null,
                     "totalStepsUnit" to "COUNT",
                     "unit" to "MINUTES",
                     "date_from" to record.startTime.toEpochMilli(),
@@ -81,13 +91,18 @@ class HealthSpecialRecordReader(
         val filteredRecords = if (recordingMethodsToFilter.isEmpty()) {
             records
         } else {
-            recordingFilter.filterRecordsByRecordingMethods(recordingMethodsToFilter, records)
+            recordingFilter.filterRecordsByRecordingMethods(
+                recordingMethodsToFilter,
+                records
+            )
         }
+
         for (rec in filteredRecords.filterIsInstance<SleepSessionRecord>()) {
             if (dataType == HealthConstants.SLEEP_SESSION) {
                 healthConnectData.addAll(dataConverter.convertRecord(rec, dataType))
                 continue
             }
+
             for (stage in rec.stages) {
                 if (dataType == HealthConstants.mapSleepStageToType[stage.stage]) {
                     healthConnectData.addAll(
